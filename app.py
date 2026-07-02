@@ -1,27 +1,37 @@
 from flask import Flask, Response, request
 import requests
-from bs4 import BeautifulSoup
+import re
 
 app = Flask(__name__)
 
-@app.route('/<project_id>')
-def proxy_editor(project_id):
-    # Fetch the actual editor page
-    url = f"https://scratch.mit.edu/projects/{project_id}/editor/"
-    resp = requests.get(url)
+# The base URL we are proxying
+SCRATCH_URL = "https://scratch.mit.edu"
+
+@app.route('/<project_id>', defaults={'path': ''})
+@app.route('/<project_id>/<path:path>')
+def proxy(project_id, path):
+    # Construct the target URL
+    if path == '':
+        url = f"{SCRATCH_URL}/projects/{project_id}/editor/"
+    else:
+        url = f"{SCRATCH_URL}/{path}"
+
+    # Fetch content from Scratch
+    resp = requests.get(url, params=request.args)
+
+    # 1. Strip security headers that block iframes
+    excluded_headers = ['content-encoding', 'content-length', 'transfer-encoding', 'connection', 'x-frame-options', 'content-security-policy']
+    headers = {name: value for (name, value) in resp.headers.items() 
+               if name.lower() not in excluded_headers}
+
+    # 2. Rewrite HTML content to point back to our proxy
+    content = resp.content
+    if 'text/html' in resp.headers.get('Content-Type', ''):
+        # Replace absolute paths with our proxy path
+        content = content.replace(b'src="/', b'src="https://scratch.mit.edu/')
+        content = content.replace(b'href="/', b'href="https://scratch.mit.edu/')
     
-    # Parse HTML
-    soup = BeautifulSoup(resp.content, 'html.parser')
-    
-    # REWRITE LINKS: This is the hard part. 
-    # You need to find all <link>, <script>, and <img> tags and
-    # prefix their src/href attributes with your domain URL.
-    for tag in soup.find_all(['script', 'link', 'img']):
-        if tag.get('src') and tag.get('src').startswith('/'):
-            tag['src'] = f"https://scratch.mit.edu{tag['src']}"
-            
-    # Strip headers
-    headers = {k: v for k, v in resp.headers.items() 
-               if k.lower() not in ['x-frame-options', 'content-security-policy']}
-    
-    return Response(str(soup), headers=headers)
+    return Response(content, resp.status_code, headers)
+
+if __name__ == '__main__':
+    app.run()
