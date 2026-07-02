@@ -1,37 +1,41 @@
 from flask import Flask, Response, request
 import requests
-import re
 
 app = Flask(__name__)
 
-# The base URL we are proxying
-SCRATCH_URL = "https://scratch.mit.edu"
+# The official Scratch base URL
+SCRATCH_BASE = "https://scratch.mit.edu"
 
 @app.route('/<project_id>', defaults={'path': ''})
 @app.route('/<project_id>/<path:path>')
-def proxy(project_id, path):
-    # Construct the target URL
+def proxy_handler(project_id, path):
+    # Determine the target URL
     if path == '':
-        url = f"{SCRATCH_URL}/projects/{project_id}/editor/"
+        target_url = f"{SCRATCH_BASE}/projects/{project_id}/editor/"
     else:
-        url = f"{SCRATCH_URL}/{path}"
+        target_url = f"{SCRATCH_BASE}/{path}"
+
+    # Impersonate a real browser to bypass 404/Blocking
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Host": "scratch.mit.edu",
+        "Referer": "https://scratch.mit.edu/"
+    }
 
     # Fetch content from Scratch
-    resp = requests.get(url, params=request.args)
+    resp = requests.get(target_url, headers=headers, params=request.args)
 
-    # 1. Strip security headers that block iframes
-    excluded_headers = ['content-encoding', 'content-length', 'transfer-encoding', 'connection', 'x-frame-options', 'content-security-policy']
+    # Filter out security headers that block iframes
+    excluded_headers = [
+        'content-encoding', 'content-length', 'transfer-encoding', 
+        'connection', 'x-frame-options', 'content-security-policy'
+    ]
+    
     headers = {name: value for (name, value) in resp.headers.items() 
                if name.lower() not in excluded_headers}
 
-    # 2. Rewrite HTML content to point back to our proxy
-    content = resp.content
-    if 'text/html' in resp.headers.get('Content-Type', ''):
-        # Replace absolute paths with our proxy path
-        content = content.replace(b'src="/', b'src="https://scratch.mit.edu/')
-        content = content.replace(b'href="/', b'href="https://scratch.mit.edu/')
-    
-    return Response(content, resp.status_code, headers)
+    # Return the proxied response
+    return Response(resp.content, resp.status_code, headers)
 
 if __name__ == '__main__':
     app.run()
